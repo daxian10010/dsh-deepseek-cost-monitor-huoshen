@@ -57,6 +57,9 @@ window.__ModuleLoader__.load({
         'balance.title.unconfigured': '尚未配置 DeepSeek API Key',
         'balance.accountUnavailable': '已登录账号，但余额读取失败',
         'balance.unavailable': '余额暂不可用',
+        'balance.frozen': '冻结',
+        'huoshen.name': '火神AI',
+        'panel.title.huoshen': '火神AI 余额',
         'host.connecting': '正在连接插件后台…',
         'key.noStore': '此环境没有凭据存储，无法在面板里保存。请把 {env} 写入 $DSH_HOME/.env，或用环境变量启动。',
         'key.hint': '在 platform.deepseek.com 创建 API Key 后粘贴到这里。密钥保存在本机凭据存储，不写入插件配置；也可以用环境变量 {env} 提供。',
@@ -73,6 +76,7 @@ window.__ModuleLoader__.load({
         'key.account.hint': '余额来自 DSH 已登录的 DeepSeek 账号，不需要 API Key。',
         'error.host': '插件后台未就绪，余额暂不可用',
         'footer.source': '价格与时段依据 DeepSeek 官方文档，价格单位：元 / 百万 tokens。',
+        'footer.huoshen': '火神AI 余额来自其仪表盘账户，凭据保存在本机凭据存储。',
         'open': '展开计费详情',
         'close': '收起',
         'session.label': '当前会话',
@@ -82,6 +86,7 @@ window.__ModuleLoader__.load({
         'session.noCache': '读取会话缓存失败',
         'session.billed': '计入 DeepSeek 余额',
         'session.free': '不扣 DeepSeek 余额',
+        'session.hsBilled': '计入火神AI余额',
         'session.billedHint': '这个会话的每次调用都会扣 DeepSeek 余额；切到第三方模型可停止计费。',
         'data.stale': '价格与节假日表只覆盖到 {year} 年，请更新插件',
         'skeleton.loading': '正在读取…',
@@ -114,6 +119,9 @@ window.__ModuleLoader__.load({
         'balance.title.unconfigured': 'DeepSeek API key not set',
         'balance.accountUnavailable': 'Signed in, but the balance read failed',
         'balance.unavailable': 'Balance unavailable',
+        'balance.frozen': 'Frozen',
+        'huoshen.name': 'Huoshen AI',
+        'panel.title.huoshen': 'Huoshen AI balance',
         'host.connecting': 'Connecting to the plugin host…',
         'key.noStore': 'This environment has no credential store. Put {env} in $DSH_HOME/.env or launch with the environment variable.',
         'key.hint': 'Paste an API key from platform.deepseek.com. It is stored in the local credential store, not in plugin configuration; the {env} environment variable also works.',
@@ -130,6 +138,7 @@ window.__ModuleLoader__.load({
         'key.account.hint': 'Balance comes from the DeepSeek account signed in to DSH; no API key is needed.',
         'error.host': 'Plugin host is not ready; balance unavailable',
         'footer.source': 'Prices and periods follow the DeepSeek documentation; amounts are per 1M tokens.',
+        'footer.huoshen': 'Huoshen AI balance is read from its dashboard account; credentials stay in the local credential store.',
         'open': 'Show billing details',
         'close': 'Hide',
         'session.label': 'This session',
@@ -139,6 +148,7 @@ window.__ModuleLoader__.load({
         'session.noCache': 'session cache unreadable',
         'session.billed': 'bills the DeepSeek balance',
         'session.free': 'does not bill the DeepSeek balance',
+        'session.hsBilled': 'bills the Huoshen AI balance',
         'session.billedHint': 'Every call in this session charges the DeepSeek balance; switch to a third-party model to stop it.',
         'data.stale': 'Prices and holidays only cover through {year}; update the plugin',
         'skeleton.loading': 'Loading…',
@@ -479,6 +489,7 @@ window.__ModuleLoader__.load({
       const info = balance !== null && Array.isArray(balance.infos) && balance.infos.length > 0 ? balance.infos[0] : null
       const balanceSymbol = info === null ? symbol : symbolOf(info.currency)
       const balanceError = hostReady && typeof status.error === 'string' ? status.error : ''
+      const isHuoshen = hostReady && status.balanceProvider === 'huoshen'
       const accountPresent = hostReady && status.settings !== undefined && status.settings.accountPresent === true
       const storeError = hostReady && typeof status.storeError === 'string' ? status.storeError : ''
       const storeAvailable = !hostReady || key.storeAvailable !== false
@@ -534,28 +545,35 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const pillText = [
-        h('span', { key: 'state', style: S.strong }, isPeak ? t('period.peak') : t('period.off')),
-        h('span', { key: 'switch', style: { whiteSpace: 'nowrap' } },
-          (isPeak ? t('switch.toOff') : t('switch.toPeak')) + ' ' + formatCountdown(remaining, t)),
-        h('span', { key: 'price', style: { whiteSpace: 'nowrap' } },
-          'Flash ' + t('price.input') + ' ' + symbol + formatAmount(flash.miss[slot], currency) +
-          ' · ' + t('price.out') + ' ' + symbol + formatAmount(flash.out[slot], currency)),
-        h('span', { key: 'balance', style: { whiteSpace: 'nowrap' } },
-          t('balance.title') + ' ' + (info === null ? '—' : balanceSymbol + formatMoney(info.totalBalance))),
-      ]
+      const balanceText = info === null ? '—' : balanceSymbol + formatMoney(info.totalBalance)
+      const pillText = isHuoshen
+        ? [
+            h('span', { key: 'state', style: S.strong }, t('huoshen.name')),
+            h('span', { key: 'balance', style: { whiteSpace: 'nowrap' } },
+              t('balance.title') + ' ' + balanceText),
+          ]
+        : [
+            h('span', { key: 'state', style: S.strong }, isPeak ? t('period.peak') : t('period.off')),
+            h('span', { key: 'switch', style: { whiteSpace: 'nowrap' } },
+              (isPeak ? t('switch.toOff') : t('switch.toPeak')) + ' ' + formatCountdown(remaining, t)),
+            h('span', { key: 'price', style: { whiteSpace: 'nowrap' } },
+              'Flash ' + t('price.input') + ' ' + symbol + formatAmount(flash.miss[slot], currency) +
+              ' · ' + t('price.out') + ' ' + symbol + formatAmount(flash.out[slot], currency)),
+            h('span', { key: 'balance', style: { whiteSpace: 'nowrap' } },
+              t('balance.title') + ' ' + balanceText),
+          ]
 
       return h('div', { style: S.wrap, ref: rootRef },
         open ? h('div', {
           style: S.panel,
           role: 'dialog',
-          'aria-label': t('panel.title'),
+          'aria-label': isHuoshen ? t('panel.title.huoshen') : t('panel.title'),
           ref: panelRef,
           tabIndex: -1,
           onKeyDown: onPanelKeyDown,
         },
           h('div', { style: S.head },
-            h('div', { style: S.title }, t('panel.title')),
+            h('div', { style: S.title }, isHuoshen ? t('panel.title.huoshen') : t('panel.title')),
             h('div', { style: S.muted }, t('panel.beijingTime') + ' ' + formatClock(now, true) + ' · ' + BEIJING_OFFSET_LABEL),
           ),
           hostReady ? null : h('div', { style: S.skeletonBox },
@@ -564,7 +582,7 @@ window.__ModuleLoader__.load({
             h('div', { style: S.skeletonBar }),
             h('div', { style: S.muted }, t('skeleton.loading')),
           ),
-          h('div', { style: S.row },
+          isHuoshen ? null : h('div', { style: S.row },
             h('span', { style: S.badge(isPeak) }, h('span', { style: S.dot(isPeak) }), isPeak ? t('period.peak') : t('period.off')),
             h('span', { style: { ...S.muted, whiteSpace: 'nowrap' } },
               (isPeak ? t('switch.toOff') : t('switch.toPeak')) + ' ' + formatCountdown(remaining, t)),
@@ -577,14 +595,14 @@ window.__ModuleLoader__.load({
                 t('session.unknown') + ' · ' + (sessionId === '' ? t('session.noId') : t('session.noCache')))
               : h('div', { style: S.row },
                 h('span', { style: S.strong }, session.label + ' · ' + session.model),
-                h('span', { style: { color: session.billable ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-label-secondary)' } },
-                  session.billable ? t('session.billed') : t('session.free')),
+                h('span', { style: { color: session.billable || isHuoshen ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-label-secondary)' } },
+                  session.billable ? t('session.billed') : isHuoshen ? t('session.hsBilled') : t('session.free')),
               ),
             session !== null && session.billable
               ? h('div', { style: { ...S.muted, marginTop: 2 } }, t('session.billedHint'))
               : null,
           ),
-          h('div', { style: S.block },
+          isHuoshen ? null : h('div', { style: S.block },
             h('div', { style: S.blockTitle },
               t('unit.perMillion') + ' · ' + t('panel.current') + ' ' + (isPeak ? t('period.peak') : t('period.off'))),
             priceRows.map((model) => {
@@ -612,22 +630,30 @@ window.__ModuleLoader__.load({
             }),
           ),
           h('div', { style: S.block },
-            h('div', { style: S.blockTitle }, t('balance.title')),
+            h('div', { style: S.blockTitle }, isHuoshen ? t('huoshen.name') + ' ' + t('balance.title') : t('balance.title')),
             info === null
               ? h('div', { style: balanceError === '' ? S.muted : S.error },
                 !hostReady
                   ? t('host.connecting')
                   : balanceError !== ''
                     ? balanceError
-                    : accountPresent && unconfigured
-                      ? t('balance.accountUnavailable')
-                      : unconfigured
-                        ? t('balance.title.unconfigured')
-                        : t('balance.unavailable'))
+                    : isHuoshen
+                      ? t('balance.unavailable')
+                      : accountPresent && unconfigured
+                        ? t('balance.accountUnavailable')
+                        : unconfigured
+                          ? t('balance.title.unconfigured')
+                          : t('balance.unavailable'))
               : h('div', { style: S.balanceRow },
                 h('span', { style: S.amount }, balanceSymbol + formatMoney(info.totalBalance)),
-                h('span', { style: S.muted }, t('balance.granted') + ' ' + balanceSymbol + formatMoney(info.grantedBalance)),
-                h('span', { style: S.muted }, t('balance.toppedUp') + ' ' + balanceSymbol + formatMoney(info.toppedUpBalance)),
+                isHuoshen
+                  ? (balance !== null && balance.frozenBalance !== undefined
+                    ? h('span', { style: S.muted }, t('balance.frozen') + ' ' + balanceSymbol + formatMoney(balance.frozenBalance))
+                    : null)
+                  : h('span', { style: S.muted }, t('balance.granted') + ' ' + balanceSymbol + formatMoney(info.grantedBalance)),
+                isHuoshen
+                  ? null
+                  : h('span', { style: S.muted }, t('balance.toppedUp') + ' ' + balanceSymbol + formatMoney(info.toppedUpBalance)),
                 balance !== null && balance.isAvailable === false
                   ? h('span', { style: { color: 'var(--dsw-alias-state-warn-primary)' } }, t('balance.low'))
                   : null,
@@ -652,7 +678,7 @@ window.__ModuleLoader__.load({
               ? null
               : h('div', { style: S.error }, t('error.host') + '：' + error),
           ),
-          h('div', { style: S.block },
+          isHuoshen ? null : h('div', { style: S.block },
             h('div', { style: S.blockTitle },
               key.source === 'account'
                 ? t('balance.title') + ' · ' + sourceLabel(t, 'account')
@@ -702,8 +728,8 @@ window.__ModuleLoader__.load({
             storeError === '' ? null : h('div', { style: S.error }, storeError),
             notice === '' ? null : h('div', { style: S.error }, notice),
           ),
-          h('div', { style: S.footer }, t('footer.source')),
-          dataFresh
+          h('div', { style: S.footer }, isHuoshen ? t('footer.huoshen') : t('footer.source')),
+          !isHuoshen && dataFresh
             ? h('div', { style: { ...S.footer, color: 'var(--dsw-alias-state-warn-primary)' } },
               t('data.stale', { year: String(dataYear ?? '') }))
             : null,
@@ -716,7 +742,7 @@ window.__ModuleLoader__.load({
           'aria-expanded': open,
           title: open ? t('close') : t('open'),
         },
-          h('span', { style: S.dot(isPeak) }),
+          h('span', { style: S.dot(isPeak && !isHuoshen) }),
           pillText,
           h('span', { style: S.chevron }, open ? '▾' : '▴'),
         ),

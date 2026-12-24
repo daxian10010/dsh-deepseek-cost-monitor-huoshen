@@ -26,6 +26,9 @@ import {
 
 const DEFAULT_API_ENV = 'DEEPSEEK_API_KEY'
 const DEFAULT_API_BASE = 'https://api.deepseek.com'
+const DEFAULT_HUOSHEN_BASE = 'https://huoshenai.net'
+const DEFAULT_HUOSHEN_EMAIL_ENV = 'HUOSHEN_DASHBOARD_EMAIL'
+const DEFAULT_HUOSHEN_PASSWORD_ENV = 'HUOSHEN_DASHBOARD_PASSWORD'
 const DEFAULT_REFRESH_SECONDS = 300
 const ROUTE_PREFIX = '/dsh-deepseek-cost-monitor/api'
 const MAX_BODY_BYTES = 4096
@@ -35,6 +38,7 @@ const BILLED_PROVIDER = /^deepseek-/
 const PROVIDER_LABELS = {
   'deepseek-account': 'DeepSeek 账号',
   'deepseek-official': 'DeepSeek API Key',
+  huoshen: '火神AI',
 }
 
 export const inject = ['webServer']
@@ -45,6 +49,11 @@ export function apply(ctx, rawConfig = {}) {
     ? config.apiKeyEnv
     : DEFAULT_API_ENV
   const apiBaseUrl = normalizeBaseUrl(config.apiBaseUrl)
+  const huoshenBaseUrl = normalizeBaseUrl(config.huoshenBaseUrl, DEFAULT_HUOSHEN_BASE)
+  const huoshenEmailEnv = envName(config.huoshenEmailEnv, DEFAULT_HUOSHEN_EMAIL_ENV)
+  const huoshenPasswordEnv = envName(config.huoshenPasswordEnv, DEFAULT_HUOSHEN_PASSWORD_ENV)
+  const huoshenEmailConfig = typeof config.huoshenEmail === 'string' ? config.huoshenEmail.trim() : ''
+  const huoshenPasswordConfig = typeof config.huoshenPassword === 'string' ? config.huoshenPassword.trim() : ''
   const refreshSeconds = clamp(Number(config.refreshSeconds) || DEFAULT_REFRESH_SECONDS, 30, 3600)
   const configKey = typeof config.apiKey === 'string' ? config.apiKey.trim() : ''
   const extraHolidays = Array.isArray(config.holidays) ? config.holidays : []
@@ -58,6 +67,7 @@ export function apply(ctx, rawConfig = {}) {
     return service === undefined || service === null ? undefined : service
   }
   const state = { balance: null, fetchedAt: 0, error: null, inflight: null, exhausted: false, storeError: null, source: null }
+  const huoshenState = { balance: null, fetchedAt: 0, error: null, inflight: null, exhausted: false, token: null, tokenExpiresAt: 0 }
 
   const holidayLookup = holidaySet(extraHolidays)
   const holidays = Array.from(holidayLookup).sort()
@@ -111,6 +121,24 @@ export function apply(ctx, rawConfig = {}) {
     const fromEnv = (process.env[apiKeyEnv] || '').trim()
     if (fromEnv !== '') return fromEnv
     return configKey === '' ? null : configKey
+  }
+
+  /** A credential reference, the launch environment, then an optional inline value. */
+  async function credentialValue(ref, inline) {
+    const credentials = credentialsService()
+    if (credentials !== undefined) {
+      try {
+        const hit = await credentials.resolve(ref)
+        if (hit !== undefined && hit !== null && typeof hit.value === 'string' && hit.value.trim() !== '') {
+          return hit.value.trim()
+        }
+      } catch {
+        // Fall through to the environment.
+      }
+    }
+    const fromEnv = (process.env[ref] || '').trim()
+    if (fromEnv !== '') return fromEnv
+    return inline === '' ? null : inline
   }
 
   /** Identity headers the Platform account service expects for one balance read. */
@@ -200,6 +228,7 @@ export function apply(ctx, rawConfig = {}) {
       model: typeof last.model === 'string' ? last.model : '?',
       label: PROVIDER_LABELS[provider] ?? provider,
       billable: BILLED_PROVIDER.test(provider),
+      balanceProvider: provider === 'huoshen' ? 'huoshen' : 'deepseek',
       guessed,
     }
   }
@@ -308,17 +337,132 @@ export function apply(ctx, rawConfig = {}) {
     await state.inflight
   }
 
+  /**
+   * Sign in to the Huoshen AI dashboard. Its balance lives on the website
+   * account rather than on an open-platform API key, so the email/password
+   * pair (from the credential store, the environment or config) is exchanged
+   * for the dashboard token used by the balance read.
+   */
+  async function huoshenLogin(email, password) {
+    const response = await fetch(huoshenBaseUrl + '/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ email, password }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    let body = null
+    try {
+      body = await response.json()
+    } catch {
+      body = null
+    }
+    if (!response.ok || body === null || body.code !== 0 || typeof body?.data?.access_token !== 'string') {
+      const detail = body !== null && typeof body.message === 'string' && body.message !== '' ? body.message : 'HTTP ' + response.status
+      throw new Error('登录失败：' + detail)
+    }
+    huoshenState.token = body.data.access_token
+    const expires = Number(body.data.expires_in)
+    huoshenState.tokenExpiresAt = Date.now()
+      + (Number.isFinite(expires) && expires > 0 ? expires * 1000 : 86400000)
+      - 60000
+    return body.data.user
+  }
+
+  /** Read the signed-in dashboard account; null asks the caller to sign in again. */
+  async function huoshenMe() {
+    if (huoshenState.token === null || Date.now() >= huoshenState.tokenExpiresAt) return null
+    const response = await fetch(huoshenBaseUrl + '/api/v1/auth/me', {
+      headers: { authorization: 'Bearer ' + huoshenState.token, accept: 'application/json' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    if (response.status === 401 || response.status === 403) {
+      huoshenState.token = null
+      return null
+    }
+    let body = null
+    try {
+      body = await response.json()
+    } catch {
+      body = null
+    }
+    if (!response.ok || body === null || body.code !== 0 || body.data === null || typeof body.data !== 'object') {
+      throw new Error('余额接口返回 HTTP ' + response.status)
+    }
+    return body.data
+  }
+
+  async function readHuoshenBalance() {
+    const email = await credentialValue(huoshenEmailEnv, huoshenEmailConfig)
+    const password = await credentialValue(huoshenPasswordEnv, huoshenPasswordConfig)
+    if (email === null || password === null) {
+      huoshenState.balance = null
+      huoshenState.error = '尚未配置火神AI 仪表盘账号（凭据 ' + huoshenEmailEnv + ' / ' + huoshenPasswordEnv + '）'
+      huoshenState.fetchedAt = Date.now()
+      huoshenState.exhausted = true
+      return
+    }
+    try {
+      let user = await huoshenMe()
+      if (user === null) user = await huoshenLogin(email, password)
+      if (user === null || typeof user !== 'object') throw new Error('登录响应缺少账户信息')
+      const balanceValue = Number(user.balance)
+      if (!Number.isFinite(balanceValue)) throw new Error('账户信息缺少余额字段')
+      const frozenValue = Number(user.frozen_balance ?? 0)
+      huoshenState.balance = {
+        isAvailable: true,
+        infos: [{
+          currency: 'USD',
+          totalBalance: String(balanceValue),
+          grantedBalance: '',
+          toppedUpBalance: '',
+        }],
+        frozenBalance: String(Number.isFinite(frozenValue) ? frozenValue : 0),
+        provider: 'huoshen',
+      }
+      huoshenState.error = null
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      huoshenState.error = '火神AI 余额读取失败：' + reason
+    } finally {
+      huoshenState.fetchedAt = Date.now()
+      huoshenState.exhausted = true
+    }
+  }
+
+  async function ensureHuoshenBalance(force) {
+    if (force !== true && huoshenState.exhausted === true && Date.now() - huoshenState.fetchedAt < refreshSeconds * 1000) {
+      return
+    }
+    if (huoshenState.inflight !== null) {
+      await huoshenState.inflight
+      return
+    }
+    huoshenState.inflight = readHuoshenBalance().finally(() => { huoshenState.inflight = null })
+    await huoshenState.inflight
+  }
+
+  /** Refresh whichever provider the session is currently pinned to. */
+  async function ensureBalanceForSession(session, force) {
+    if (session !== null && session.provider === 'huoshen') await ensureHuoshenBalance(force)
+    else await ensureBalance(force)
+  }
+
   async function statusPayload(sessionId) {
-    await ensureBalance(false)
-    const fromAccount = state.source === 'account'
+    const session = await sessionModel(sessionId)
+    await ensureBalanceForSession(session, false)
+    const balanceProvider = session !== null && session.provider === 'huoshen' ? 'huoshen' : 'deepseek'
+    const shown = balanceProvider === 'huoshen' ? huoshenState : state
+    const fromAccount = balanceProvider === 'deepseek' && shown.source === 'account'
     const accountPresent = ctx.get('deepseekAccount') !== undefined
     // While the account answers, the key row describes that source: nothing to
     // store, nothing to replace, nothing to clear.
-    const key = fromAccount
-      ? { configured: true, source: 'account', writable: false, storeAvailable: false }
-      : await keyState()
+    const key = balanceProvider === 'huoshen'
+      ? { configured: true, source: 'huoshen', writable: false, storeAvailable: false }
+      : fromAccount
+        ? { configured: true, source: 'account', writable: false, storeAvailable: false }
+        : await keyState()
     const now = Date.now()
-    const stale = state.balance !== null && now - state.fetchedAt > refreshSeconds * 2000
+    const stale = shown.balance !== null && now - shown.fetchedAt > refreshSeconds * 2000
     const currency = config.currency === 'USD' ? 'USD' : 'CNY'
     const period = periodAt(now, holidayLookup)
     return {
@@ -329,7 +473,8 @@ export function apply(ctx, rawConfig = {}) {
         timezone: 'Asia/Shanghai',
         currency,
         holidays,
-        balanceSource: state.source,
+        balanceSource: balanceProvider === 'huoshen' ? 'huoshen' : state.source,
+        balanceProvider,
         accountPresent,
         dataYear: DATA_YEAR,
         dataFresh: dataFresh(now),
@@ -341,11 +486,12 @@ export function apply(ctx, rawConfig = {}) {
         nextBoundaryAt: nextBoundary(now, holidayLookup),
         prices: priceTable(currency),
       },
-      session: await sessionModel(sessionId),
+      session,
       key,
-      balance: state.balance === null ? null : { ...state.balance, fetchedAt: state.fetchedAt, stale },
-      error: state.error,
-      storeError: state.storeError,
+      balance: shown.balance === null ? null : { ...shown.balance, fetchedAt: shown.fetchedAt, stale },
+      balanceProvider,
+      error: shown.error,
+      storeError: balanceProvider === 'huoshen' ? null : state.storeError,
     }
   }
 
@@ -442,8 +588,12 @@ export function apply(ctx, rawConfig = {}) {
           }
           if (request.method !== 'POST') return sendJson(response, 405, { ok: false, error: 'method not allowed' })
           request.resume()
-          ensureBalance(true).then(
-            () => statusPayload(sessionIdOf(request)).then((payload) => sendJson(response, 200, payload)),
+          ;(async () => {
+            const sessionId = sessionIdOf(request)
+            await ensureBalanceForSession(await sessionModel(sessionId), true)
+            return statusPayload(sessionId)
+          })().then(
+            (payload) => sendJson(response, 200, payload),
             (error) => sendJson(response, 500, { ok: false, error: error instanceof Error ? error.message : String(error) }),
           )
         },
@@ -495,8 +645,7 @@ export function apply(ctx, rawConfig = {}) {
   }, 'deepseek-cost-monitor: balance routes')
 }
 
-function normalizeBaseUrl(candidate) {
-  const fallback = DEFAULT_API_BASE
+function normalizeBaseUrl(candidate, fallback = DEFAULT_API_BASE) {
   if (typeof candidate !== 'string' || candidate.trim() === '') return fallback
   try {
     const parsed = new URL(candidate.trim())
@@ -505,6 +654,10 @@ function normalizeBaseUrl(candidate) {
   } catch {
     return fallback
   }
+}
+
+function envName(candidate, fallback) {
+  return typeof candidate === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate) ? candidate : fallback
 }
 
 function clamp(value, min, max) {
