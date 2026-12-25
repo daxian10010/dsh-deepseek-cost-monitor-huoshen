@@ -61,7 +61,7 @@ The plugin row lives in the profile's `cordis.patch.yml`. Override `config` ther
 
 ## Huoshen AI balance
 
-When the current session's provider is `huoshen`, the monitor reads the Huoshen AI dashboard account balance instead of the DeepSeek balance, and hides the DeepSeek-only period, price and API-key sections. The balance is obtained by signing in with the `HUOSHEN_DASHBOARD_EMAIL` and `HUOSHEN_DASHBOARD_PASSWORD` credentials (or the names set through `huoshenEmailEnv` / `huoshenPasswordEnv`) and reading `/api/v1/auth/me`. Keep those credentials in the local credential store or the environment, never in the plugin configuration.
+When the current session's provider id contains `huoshen` (case-insensitively), the monitor reads the Huoshen AI dashboard account balance instead of the DeepSeek balance, and hides the DeepSeek-only period, price and API-key sections. This includes provider ids such as `huoshen-openai`. The balance is obtained by signing in with the `HUOSHEN_DASHBOARD_EMAIL` and `HUOSHEN_DASHBOARD_PASSWORD` credentials (or the names set through `huoshenEmailEnv` / `huoshenPasswordEnv`) and reading `/api/v1/auth/me`. Keep those credentials in the local credential store or the environment, never in the plugin configuration.
 
 ## Balance and the API key
 
@@ -139,7 +139,7 @@ More detail than the summary below: [docs/GUIDE.md](docs/GUIDE.md).
 
 **不消耗任何 token**：插件不注册模型工具、不添加系统提示词、不向会话注入内容，唯一的外网请求是每 `refreshSeconds`（默认 300 秒）一次的余额读取，用的是已登录凭据或备用的余额接口，都不按 token 计费。
 
-**火神AI 余额与按模型切换**：当“当前会话”的提供方是 `huoshen` 时，插件改为显示火神AI 仪表盘账户的美元余额，并隐藏 DeepSeek 专属的计费时段、价格表和 API Key 区块；切回 DeepSeek 提供方时恢复原来的显示。火神余额先用 `HUOSHEN_DASHBOARD_EMAIL` 与 `HUOSHEN_DASHBOARD_PASSWORD` 两个凭据登录其仪表盘，再读取 `/api/v1/auth/me`。账号凭据只应保存在本机凭据存储或环境变量中，不要写进插件配置。
+**火神AI 余额与按模型切换**：当“当前会话”的提供方 ID 包含 `huoshen`（不区分大小写）时，例如 `huoshen-openai`，插件会显示火神AI 仪表盘账户的美元余额，并隐藏 DeepSeek 专属的计费时段、价格表和 API Key 区块；切回不含 `huoshen` 的提供方时恢复原来的显示。火神余额先用 `HUOSHEN_DASHBOARD_EMAIL` 与 `HUOSHEN_DASHBOARD_PASSWORD` 两个凭据登录其仪表盘，再读取 `/api/v1/auth/me`。账号凭据只应保存在本机凭据存储或环境变量中，不要写进插件配置。
 
 **路由安全**：三个本地路由（`/status`、`/refresh`、`/key`）都经过宿主准入层 `connection.requestRejection`，由 DSH 自己做 Host / Origin 校验与浏览器凭据认证；其他源的网页（包括把域名重绑定到回环地址的那种）无法驱动它们。宿主没有该服务时，退回原来的同源判断。没有任何接口能读出已保存的密钥。
 
