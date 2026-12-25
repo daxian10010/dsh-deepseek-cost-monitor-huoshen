@@ -13,6 +13,7 @@ import {
   money,
   sumWallets,
   estimateCost,
+  isHuoshenProvider,
   priceTable,
   dataFresh,
 } from '../pure.js'
@@ -22,6 +23,14 @@ const BEIJING = 8 * 3600000
 const bj = (y, m, d, hh, mm = 0) => Date.UTC(y, m - 1, d, hh, mm) - BEIJING
 
 const holidays = holidaySet()
+
+test('Huoshen provider detection accepts ids containing huoshen, case-insensitively', () => {
+  assert.equal(isHuoshenProvider('huoshen'), true)
+  assert.equal(isHuoshenProvider('huoshen-openai'), true)
+  assert.equal(isHuoshenProvider('my-HuoShen-gateway'), true)
+  assert.equal(isHuoshenProvider('deepseek-official'), false)
+  assert.equal(isHuoshenProvider(undefined), false)
+})
 
 test('peak windows are 9-12 and 14-18', () => {
   assert.deepEqual(PEAK_WINDOWS, [[540, 720], [840, 1080]])

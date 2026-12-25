@@ -133,6 +133,11 @@ export function dataFresh(nowMs) {
   return shanghaiParts(nowMs).year <= DATA_YEAR
 }
 
+/** Whether a provider id routes through Huoshen AI, including named variants. */
+export function isHuoshenProvider(provider) {
+  return typeof provider === 'string' && provider.toLowerCase().includes('huoshen')
+}
+
 /**
  * Price rows for the Client: one entry per model, each with `hit`, `miss` and
  * `out` arrays indexed [off-peak, peak].

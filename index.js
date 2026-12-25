@@ -18,6 +18,7 @@ import {
   DATA_YEAR,
   dataFresh,
   holidaySet,
+  isHuoshenProvider,
   nextBoundary,
   periodAt,
   priceTable,
@@ -226,9 +227,9 @@ export function apply(ctx, rawConfig = {}) {
     return {
       provider,
       model: typeof last.model === 'string' ? last.model : '?',
-      label: PROVIDER_LABELS[provider] ?? provider,
+      label: isHuoshenProvider(provider) ? PROVIDER_LABELS.huoshen : PROVIDER_LABELS[provider] ?? provider,
       billable: BILLED_PROVIDER.test(provider),
-      balanceProvider: provider === 'huoshen' ? 'huoshen' : 'deepseek',
+      balanceProvider: isHuoshenProvider(provider) ? 'huoshen' : 'deepseek',
       guessed,
     }
   }
@@ -443,14 +444,14 @@ export function apply(ctx, rawConfig = {}) {
 
   /** Refresh whichever provider the session is currently pinned to. */
   async function ensureBalanceForSession(session, force) {
-    if (session !== null && session.provider === 'huoshen') await ensureHuoshenBalance(force)
+    if (session !== null && isHuoshenProvider(session.provider)) await ensureHuoshenBalance(force)
     else await ensureBalance(force)
   }
 
   async function statusPayload(sessionId) {
     const session = await sessionModel(sessionId)
     await ensureBalanceForSession(session, false)
-    const balanceProvider = session !== null && session.provider === 'huoshen' ? 'huoshen' : 'deepseek'
+    const balanceProvider = session !== null && isHuoshenProvider(session.provider) ? 'huoshen' : 'deepseek'
     const shown = balanceProvider === 'huoshen' ? huoshenState : state
     const fromAccount = balanceProvider === 'deepseek' && shown.source === 'account'
     const accountPresent = ctx.get('deepseekAccount') !== undefined
